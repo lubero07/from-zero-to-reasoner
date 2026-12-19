@@ -38,16 +38,18 @@ class Policy(nn.Module):
 def run_episode(env, policy):
     """Plays one episode; returns per-step log-probs and rewards."""
     obs, _ = env.reset()
-    log_probs, rewards = [], []
+    log_probs, rewards, states = [], [], []
     done = False
     while not done:
+        states.append(obs.copy())
+
         dist = policy(torch.as_tensor(obs, dtype=torch.float32))
         action = dist.sample()
         log_probs.append(dist.log_prob(action))
         obs, reward, terminated, truncated, _ = env.step(action.item())
         rewards.append(reward)
         done = terminated or truncated
-    return torch.stack(log_probs), rewards
+    return torch.stack(log_probs), rewards,torch.as_tensor(np.array(states), dtype=torch.float32)
 
 
 def discounted_returns(rewards, gamma):
@@ -76,17 +78,28 @@ def main():
     opt = torch.optim.Adam(policy.parameters(), lr=args.lr)
 
     # TODO 2 (baseline): create a value network V(s) and its own optimiser here.
-
+    value_net = nn.Sequential(
+    nn.Linear(4, 64),
+    nn.Tanh(),
+    nn.Linear(64, 1)
+    )
+    value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr)
     lengths = []
     for ep in range(args.episodes):
-        log_probs, rewards = run_episode(env, policy)
+        log_probs, rewards, states = run_episode(env, policy)
         returns = discounted_returns(rewards, args.gamma)
 
         if args.baseline:
             # TODO 1: replace this line with advantages = returns - V(s_t).
             #         You will need run_episode to also return the visited states.
+            values = value_net(states).squeeze(-1)
+            advantages = returns - values.detach()
             # TODO 3: fit V(s) to the returns with an MSE loss each episode.
-            raise NotImplementedError("Finish TODOs 1-3 to enable --baseline")
+            value_loss = nn.functional.mse_loss(values, returns)
+
+            value_opt.zero_grad()
+            value_loss.backward()
+            value_opt.step()
         else:
             # Normalising returns is a crude baseline; try removing it and compare.
             advantages = (returns - returns.mean()) / (returns.std() + 1e-8)
@@ -100,7 +113,7 @@ def main():
         lengths.append(len(rewards))
         if (ep + 1) % 50 == 0:
             print(f"episode {ep + 1:4d}  mean length (last 50): {np.mean(lengths[-50:]):6.1f}")
-
+    np.save(f"lengths_seed{args.seed}_{'baseline' if args.baseline else 'vanilla'}.npy", lengths)
     if plt is not None:
         plt.plot(lengths, alpha=0.4, label="episode length")
         smooth = np.convolve(lengths, np.ones(20) / 20, mode="valid")
