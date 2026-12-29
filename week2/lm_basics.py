@@ -74,7 +74,17 @@ def completion_logprobs(model, prompt_ids, completion_ids):
     Don't wrap this in torch.no_grad(). In week 3 you backpropagate through it. The caller
     here does that when it only wants numbers.
     """
-    raise NotImplementedError("Finish the TODO in completion_logprobs")
+    input_ids = torch.cat((prompt_ids, completion_ids))
+    input_ids = input_ids.unsqueeze(0)
+    outputs = model(input_ids)
+    logits = outputs.logits
+    prompt_length = prompt_ids.shape[0]
+
+    completion_logits = logits[0,prompt_length - 1 : -1,: ]
+    log_probs = F.log_softmax(completion_logits.float(),dim=-1)
+    token_logprobs = torch.gather(log_probs,dim=-1,index=completion_ids.unsqueeze(-1)).squeeze(-1)
+
+    return token_logprobs
 
 
 def main():
@@ -90,8 +100,13 @@ def main():
 
     # 1. Tokens: the model never sees characters. Look at how numbers and typos get split.
     print("\n== 1. tokens ==")
-    for text in ["Hello world", "12345 + 67890", "strawberry", "def f(x): return x * x"]:
-        print(f"{text!r:28} -> {tok.tokenize(text)}")
+    for text in ["Hello world",
+    "12345678901234567890",
+    "strawbery",
+    "The quick brown fox jumps over the lazy dog.",
+    "def calculate_sum(a, b): return a + b"
+    ]:
+        print(f"{text!r:45  } -> {tok.tokenize(text)}")
 
     # 2. Sampling: same prompt, different temperatures.
     question = "What is 17 + 25?"
@@ -99,7 +114,7 @@ def main():
     prompt_ids = tok(prompt, return_tensors="pt", add_special_tokens=False).input_ids.to(device)
     print("\n== 2. sampling ==")
     print(f"the model is shown:\n{prompt}")
-    for temperature in (0.0, 0.7, 1.0, 1.5):
+    for temperature in (0.2, 0.5, 0.8, 1.0, 1.2, 1.5, 2.0):
         out = sample(model, prompt_ids, temperature)
         completion = tok.decode(out.sequences[0, prompt_ids.shape[1]:], skip_special_tokens=True)
         print(f"--- temperature {temperature} ---\n{completion.strip()}")
